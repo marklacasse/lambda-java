@@ -1,0 +1,41 @@
+# Build artifacts
+target/
+*.jar
+*.war
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+*.iml
+
+# Maven
+.classpath
+.project
+.settings/
+dependency-reduced-pom.xml
+
+# Contrast artifacts (don't commit agent JAR or credentials)
+contrast-agent.jar
+contrast_security.yaml
+contrast-agent-layer.zip
+contrast-wrapper.zip
+
+# Lambda layer directories
+contrast-layer/
+wrapper-layer/
+
+# AWS credentials (never commit these)
+.aws/
+aws-credentials.txt
+
+# Temporary files
+*.tmp
+/tmp/
+
+# Test outputs
+.coverage/
+site/
