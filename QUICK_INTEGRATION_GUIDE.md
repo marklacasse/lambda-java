@@ -203,4 +203,99 @@ aws lambda update-function-configuration \
   --profile YOUR_PROFILE
 ```
 
+---
+
+## Dynatrace + Contrast Coexistence
+
+If your Lambda already has Dynatrace running, you need to chain both wrapper scripts since Lambda only supports one `AWS_LAMBDA_EXEC_WRAPPER` value.
+
+**Step 1: Identify Dynatrace wrapper location**
+
+Ask your DevOps team or check Lambda configuration:
+```bash
+aws lambda get-function-configuration --function-name $FUNCTION_NAME --query 'Environment.Variables.AWS_LAMBDA_EXEC_WRAPPER'
+```
+
+Example output: `/opt/dynatrace/wrapper.sh` or `/opt/dtrace-wrapper.sh`
+
+**Step 2: Create chaining wrapper**
+
+Create a new wrapper that calls both (Contrast first, Dynatrace second):
+
+```bash
+cat > chained-wrapper.sh << 'CHAIN'
+#!/bin/bash
+set -euo pipefail
+
+# Contrast agent setup
+export JAVA_TOOL_OPTIONS="-javaagent:/opt/contrast-agent.jar"
+
+# Call Dynatrace wrapper (adjust path if different)
+if [ -f /opt/dynatrace/wrapper.sh ]; then
+    exec /opt/dynatrace/wrapper.sh "$@"
+elif [ -f /opt/dtrace-wrapper.sh ]; then
+    exec /opt/dtrace-wrapper.sh "$@"
+else
+    # No Dynatrace found, proceed normally
+    exec "$@"
+fi
+CHAIN
+
+chmod +x chained-wrapper.sh
+```
+
+**Step 3: Create layer with chained wrapper**
+
+```bash
+mkdir -p chained-layer/opt
+cp chained-wrapper.sh chained-layer/opt/
+cd chained-layer
+zip -r ../chained-wrapper-layer.zip .
+cd ..
+
+aws lambda publish-layer-version \
+  --layer-name chained-wrapper \
+  --zip-file fileb://chained-wrapper-layer.zip \
+  --region $REGION \
+  --profile YOUR_PROFILE
+```
+
+**Step 4: Update Lambda with chained wrapper**
+
+```bash
+CHAINED_LAYER_ARN="arn:aws:lambda:us-east-1:123456789:layer:chained-wrapper:1"
+
+aws lambda update-function-configuration \
+  --function-name $FUNCTION_NAME \
+  --layers \
+    "arn:aws:lambda:us-east-1:123456789:layer:contrast-agent-layer:1" \
+    "arn:aws:lambda:us-east-1:123456789:layer:dynatrace-layer:N" \
+    $CHAINED_LAYER_ARN \
+  --environment Variables='{
+    AWS_LAMBDA_EXEC_WRAPPER=/opt/chained-wrapper.sh,
+    CONTRAST_APP_NAME=your-app-name,
+    CONTRAST_APP_VERSION=1.0.0,
+    CONTRAST_API_KEY=YOUR_API_KEY,
+    CONTRAST_API_USER=YOUR_USER,
+    CONTRAST_SERVICE_KEY=YOUR_SERVICE_KEY,
+    CONTRAST_API_URL=https://teamserver-staging-agents.contsec.com/Contrast,
+    CONTRAST_SERVER_ENVIRONMENT=development
+  }' \
+  --region $REGION \
+  --profile YOUR_PROFILE
+```
+
+**Key points:**
+- Order matters: Contrast loads first, then Dynatrace
+- Both agents will initialize on first invoke (adds ~3-5 seconds cold start)
+- Warm invokes remain <500ms
+- Both agents report independently to their respective servers
+
+**Troubleshooting:**
+- Check logs for both "Contrast agent" and Dynatrace initialization messages
+- If only one agent appears, verify layer order and wrapper paths
+- Test with: `aws lambda invoke --function-name $FUNCTION_NAME response.json`
+
+---
+
 Questions? Contact your Contrast account manager.
